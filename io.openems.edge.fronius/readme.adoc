@@ -6,9 +6,10 @@ Solar PV inverter and smart meter integration by Fronius.
 
 This bundle provides integration with Fronius photovoltaic (PV) inverter systems and Fronius Smart Meter devices. Fronius is an Austrian manufacturer of solar inverters and energy management solutions. The integration enables monitoring of solar production via the PV inverter and energy measurement via the Smart Meter using Modbus communication.
 
-The bundle supports two main components:
+The bundle supports three main components:
 * **PV Inverter** - Monitors and can limit solar generation from Fronius Symo and compatible inverters
 * **Smart Meter** - Reads three-phase grid power measurement from Fronius Smart Meter
+* **ESS** - Experimental battery telemetry and basic setpoint control for Fronius GEN24 hybrid inverters
 
 == Supported Devices
 
@@ -80,6 +81,35 @@ Integration for Fronius Smart Meter devices. Measures three-phase AC power and e
 * `modbusUnitId` (Integer): Modbus Unit-ID of the meter; default: `240`
 * `invert` (Boolean): Invert power values and swap directions; default: `false`
 
+[[_ess_fronius_gen24]]
+=== ESS Fronius GEN24
+
+*Name*: ESS Fronius GEN24
+
+*Factory-PID*: `Ess.Fronius.GEN24`
+
+.Implemented Natures/Interfaces
+* `ManagedSymmetricEss` - Managed symmetric ESS interface
+* `SymmetricEss` - ESS telemetry interface
+* `ModbusComponent` - Modbus protocol integration
+* `OpenemsComponent` - OpenEMS component lifecycle
+
+*Description*:
+Experimental ESS integration for Fronius GEN24 hybrid inverters with an attached battery. The component reads battery telemetry via SunSpec and can send basic charge/discharge setpoints.
+
+.*Configuration*:
+* `id` (String): Unique component identifier; default: `"ess0"`
+* `alias` (String): Human-readable name; default: same as id
+* `enabled` (Boolean): Enable/disable this component; default: `true`
+* `readOnly` (Boolean): Read-only mode; default: `true`
+* `modbus_id` (String): ID of Modbus bridge; default: `"modbus0"`
+* `modbusUnitId` (Integer): Modbus Unit-ID of the inverter; default: `1`
+* `capacity` (Integer): Battery capacity in Wh; default: `0`
+* `chargeFromGrid` (Boolean): Set `S124.ChaGriSet` to allow charging from grid; default: `false`
+* `powerRateRevertTimeoutSeconds` (Integer): Set `S124.InOutWRte_RvrtTms`; default: `0`
+* `zeroCrossingHoldThresholdWatts` (Integer): Threshold for the GEN24 zero-crossing hold; default: `10`
+* `zeroCrossingHoldMaxCycles` (Integer): Max cycles to hold at 0 W before giving up and raising `ZeroCrossingHoldTimedOut`. Use `0` to hold indefinitely; default: `20`
+
 == Important Configuration Notes
 
 === Smart Meter SunSpec Configuration
@@ -101,5 +131,19 @@ PV Inverter has two operating modes:
 * **Managed Mode** (`readOnly: false`): Allows OpenEMS controllers to limit active power output
 
 Start with read-only mode for testing, then enable managed mode if power limitation is needed.
+
+=== GEN24 ESS Caveat
+
+The ESS support is intentionally conservative. Historical reports and the earlier prototype suggest some GEN24 firmware versions may react poorly to direct charge/discharge direction changes around zero crossing. The current implementation now inserts a zero-power hold when the requested setpoint crosses the current active-power direction, but this still needs device-specific refinement before it can be treated as final upstream behavior.
+
+The ESS path expects the inverter to expose the storage-enabled SunSpec Float variant; without the storage model set, OpenEMS will not see the `S_124`/`S_160` battery points this integration depends on.
+
+OpenEMS now explicitly owns `S124.ChaGriSet` and `S124.InOutWRte_RvrtTms` from component config, and exposes a Fronius control mode that switches into a solver-visible zero-crossing hold before direction changes. The hold is bounded by `zeroCrossingHoldMaxCycles` (default `20`): if the device stays mid-discharge for that long, OpenEMS gives up holding, applies the requested direction anyway, and raises the `ZeroCrossingHoldTimedOut` warning channel.
+
+Allowed charge and discharge power are currently derived from `S124.W_CHA_MAX` and clamped at the SoC extremes (`0 %` and `100 %`). Intermediate battery-side limits are not yet exposed by the standard SunSpec models used here, so the OpenEMS solver still sees a simplified capability curve.
+
+The GEN24 also runs Fronius's internal self-consumption optimisation in parallel with any Modbus setpoints. That algorithm cannot be disabled, so the device may deviate from the OpenEMS-requested charge/discharge value (and the zero-crossing hold may need its full budget) even when no controller error has occurred.
+
+Per-direction charge/discharge energy values reported by `S160` modules 3 and 4 have been observed not to accumulate reliably across longer time windows on some firmware revisions. Treat OpenEMS energy aggregates derived from `CHARGE_POWER` / `DISCHARGE_POWER` as approximate.
 
 https://github.com/OpenEMS/openems/tree/develop/io.openems.edge.fronius[Source Code icon:github[]]
