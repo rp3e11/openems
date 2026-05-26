@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Field;
@@ -22,6 +23,7 @@ import io.openems.edge.bridge.modbus.api.ElementToChannelConverter;
 import io.openems.edge.bridge.modbus.sunspec.SunSpecPoint;
 import io.openems.edge.bridge.modbus.sunspec.AbstractOpenemsSunSpecComponent;
 import io.openems.edge.bridge.modbus.sunspec.DefaultSunSpecModel;
+import io.openems.edge.bridge.modbus.sunspec.Point.BitFieldPoint;
 import io.openems.edge.bridge.modbus.test.DummyModbusBridge;
 import io.openems.edge.common.channel.BooleanDoc;
 import io.openems.edge.common.channel.BooleanWriteChannel;
@@ -32,17 +34,21 @@ import io.openems.edge.common.channel.FloatDoc;
 import io.openems.edge.common.channel.FloatWriteChannel;
 import io.openems.edge.common.channel.IntegerDoc;
 import io.openems.edge.common.channel.IntegerWriteChannel;
+import io.openems.edge.common.component.OpenemsComponent;
 import io.openems.edge.common.sum.GridMode;
+import io.openems.edge.common.test.AbstractDummyOpenemsComponent;
 import io.openems.edge.common.type.Phase.SingleOrAllPhase;
 import io.openems.edge.common.test.AbstractComponentTest.TestCase;
 import io.openems.edge.common.test.ComponentTest;
 import io.openems.edge.ess.api.ManagedSymmetricEss;
 import io.openems.edge.ess.api.SymmetricEss;
+import io.openems.edge.ess.dccharger.api.EssDcCharger;
 import io.openems.edge.ess.power.api.Coefficient;
 import io.openems.edge.ess.power.api.Constraint;
 import io.openems.edge.ess.power.api.Pwr;
 import io.openems.edge.ess.power.api.Relationship;
 import io.openems.edge.ess.test.DummyPower;
+import io.openems.edge.timedata.api.utils.CalculateEnergyFromPower;
 
 public class FroniusEssImplTest {
 
@@ -122,6 +128,19 @@ public class FroniusEssImplTest {
 		}
 	}
 
+	private static class DummyEssDcCharger extends AbstractDummyOpenemsComponent<DummyEssDcCharger>
+			implements EssDcCharger {
+
+		private DummyEssDcCharger(String id) {
+			super(id, OpenemsComponent.ChannelId.values(), EssDcCharger.ChannelId.values());
+		}
+
+		@Override
+		protected DummyEssDcCharger self() {
+			return this;
+		}
+	}
+
 	private static BooleanWriteChannel newBooleanWriteChannel(FroniusEssImpl sut) throws Exception {
 		var constructor = BooleanWriteChannel.class.getDeclaredConstructor(
 				io.openems.edge.common.component.OpenemsComponent.class,
@@ -191,6 +210,12 @@ public class FroniusEssImplTest {
 		field.setInt(sut, value);
 	}
 
+	private static Object getField(Object target, Class<?> owner, String fieldName) throws Exception {
+		Field field = owner.getDeclaredField(fieldName);
+		field.setAccessible(true);
+		return field.get(target);
+	}
+
 	private static FroniusEssControlMode invokeGetControlMode(FroniusEssImpl sut, int requestedActivePower)
 			throws Exception {
 		Method method = FroniusEssImpl.class.getDeclaredMethod("getControlMode", int.class);
@@ -247,14 +272,14 @@ public class FroniusEssImplTest {
 	@Test
 	public void testZeroCrossingControlModeOnDirectionChange() throws Exception {
 		var sut = new FroniusEssImpl();
-		sut._setActivePower(400);
-		sut.getActivePowerChannel().nextProcessImage();
+		sut._setDcDischargePower(400);
+		sut.getDcDischargePowerChannel().nextProcessImage();
 
 		assertEquals(FroniusEssControlMode.ZERO_CROSSING_HOLD, invokeGetControlMode(sut, -2500));
 		assertEquals(FroniusEssControlMode.FOLLOW_SETPOINT, invokeGetControlMode(sut, 2500));
 
-		sut._setActivePower(0);
-		sut.getActivePowerChannel().nextProcessImage();
+		sut._setDcDischargePower(0);
+		sut.getDcDischargePowerChannel().nextProcessImage();
 		assertEquals(FroniusEssControlMode.FOLLOW_SETPOINT, invokeGetControlMode(sut, -2500));
 	}
 
@@ -263,8 +288,8 @@ public class FroniusEssImplTest {
 		var sut = new FroniusEssImpl();
 		var componentTest = activate(sut, false);
 
-		sut._setActivePower(400);
-		sut.getActivePowerChannel().nextProcessImage();
+		sut._setDcDischargePower(400);
+		sut.getDcDischargePowerChannel().nextProcessImage();
 		sut.channel(FroniusEss.ChannelId.REQUESTED_ACTIVE_POWER).setNextValue(-2500);
 
 		var constraints = sut.getStaticConstraints();
@@ -318,8 +343,8 @@ public class FroniusEssImplTest {
 		assertEquals(0.0f, inRateChannel.getNextWriteValue().orElse(null));
 		assertEquals(0.0f, outRateChannel.getNextWriteValue().orElse(null));
 
-		sut._setActivePower(400);
-		sut.getActivePowerChannel().nextProcessImage();
+		sut._setDcDischargePower(400);
+		sut.getDcDischargePowerChannel().nextProcessImage();
 		sut.applyPower(-2500, 0);
 		assertEquals(0.0f, inRateChannel.getNextWriteValue().orElse(null));
 		assertEquals(0.0f, outRateChannel.getNextWriteValue().orElse(null));
@@ -330,8 +355,8 @@ public class FroniusEssImplTest {
 	@Test
 	public void testZeroCrossingHoldTimesOutAndPersists() throws Exception {
 		var sut = prepareApplyPowerSut(/* threshold */ 10, /* maxCycles */ 3);
-		sut._setActivePower(400);
-		sut.getActivePowerChannel().nextProcessImage();
+		sut._setDcDischargePower(400);
+		sut.getDcDischargePowerChannel().nextProcessImage();
 
 		// First three sign-flip cycles stay in the hold branch and write 0,0.
 		for (int i = 1; i <= 3; i++) {
@@ -365,8 +390,8 @@ public class FroniusEssImplTest {
 	@Test
 	public void testZeroCrossingHoldClearsAfterNaturalCompletion() throws Exception {
 		var sut = prepareApplyPowerSut(10, 10);
-		sut._setActivePower(400);
-		sut.getActivePowerChannel().nextProcessImage();
+		sut._setDcDischargePower(400);
+		sut.getDcDischargePowerChannel().nextProcessImage();
 
 		sut.applyPower(-2500, 0);
 		sut.applyPower(-2500, 0);
@@ -374,8 +399,8 @@ public class FroniusEssImplTest {
 				sut.channel(FroniusEss.ChannelId.CONTROL_MODE).getNextValue().asEnum());
 
 		// Device settled below the threshold — hold should clear naturally.
-		sut._setActivePower(5);
-		sut.getActivePowerChannel().nextProcessImage();
+		sut._setDcDischargePower(5);
+		sut.getDcDischargePowerChannel().nextProcessImage();
 		sut.applyPower(-2500, 0);
 
 		assertEquals(FroniusEssControlMode.FOLLOW_SETPOINT,
@@ -446,6 +471,24 @@ public class FroniusEssImplTest {
 	}
 
 	@Test
+	public void testFroniusUsesOneAggregatedCharger() throws Exception {
+		var sut = new FroniusEssImpl();
+		var charger0 = new DummyEssDcCharger("charger0");
+		var charger1 = new DummyEssDcCharger("charger1");
+
+		sut.addCharger(charger0);
+		sut.<Channel<Integer>>channel(FroniusEss.ChannelId.PV1_POWER).setNextValue(1200);
+		sut.<Channel<Integer>>channel(FroniusEss.ChannelId.PV2_POWER).setNextValue(800);
+		invokeNoArgs(sut, "updatePvProduction");
+
+		assertEquals(2000, charger0.getActualPowerChannel().getNextValue().get());
+		assertThrows(IllegalStateException.class, () -> sut.addCharger(charger1));
+
+		sut.removeCharger(charger0);
+		assertNull(charger0.getActualPowerChannel().getNextValue().get());
+	}
+
+	@Test
 	public void testSocChannelMappingFromS124ChaState() throws Exception {
 		var sut = new ApplyPowerTestFroniusEssImpl();
 		var chaStateChannel = newIntegerWriteChannel(sut);
@@ -463,5 +506,120 @@ public class FroniusEssImplTest {
 	@Test
 	public void testSmokeActivation() throws Exception {
 		activate(new FroniusEssImpl(), true).deactivate();
+	}
+
+	@Test
+	public void testS160ModuleDcEvtChannelIdsAreNamespacedPerModule() throws Exception {
+		var sut = new ApplyPowerTestFroniusEssImpl();
+
+		var module3 = (BitFieldPoint) DefaultSunSpecModel.S160.MODULE_3_DCEVT.get();
+		var module4 = (BitFieldPoint) DefaultSunSpecModel.S160.MODULE_4_DCEVT.get();
+
+		var bits3 = sut.getBitPoints(module3);
+		var bits4 = sut.getBitPoints(module4);
+		assertNotNull(bits3);
+		assertNotNull(bits4);
+		assertEquals(DefaultSunSpecModel.S160_Module_DCEvt.values().length, bits3.length);
+
+		// Bit 0 is GROUND_FAULT; each module must resolve to its own collision-free
+		// Channel-ID instead of the shared "S160ModuleDcEvtGroundFault".
+		assertEquals("S160Module3DcEvtGroundFault", bits3[0].getChannelId().id());
+		assertEquals("S160Module4DcEvtGroundFault", bits4[0].getChannelId().id());
+		assertNotEquals(bits3[0].getChannelId().id(), bits4[0].getChannelId().id());
+
+		// Non-module bit-fields (e.g. the global S160 event flags) keep the defaults.
+		var globalEvt = (BitFieldPoint) DefaultSunSpecModel.S160.EVT.get();
+		assertNull(sut.getBitPoints(globalEvt));
+	}
+
+	@Test
+	public void testComponentDirectlyImplementsOpenemsServiceInterfaces() {
+		// DS registers a @Component without an explicit "service" attribute only under
+		// the interfaces named directly in the implementation class' "implements"
+		// clause - inherited/transitively-extended interfaces are not included. The
+		// component must therefore directly list OpenemsComponent (so the
+		// ComponentManager tracks it, otherwise it is endlessly "restarted") and
+		// ManagedSymmetricEss/SymmetricEss (so Ess.Power drives applyPower and _sum sees
+		// the telemetry). Guards against regressing to "implements FroniusEss" only.
+		var directInterfaces = java.util.Arrays.asList(FroniusEssImpl.class.getInterfaces());
+		assertTrue(directInterfaces.contains(io.openems.edge.common.component.OpenemsComponent.class));
+		assertTrue(directInterfaces.contains(io.openems.edge.ess.api.HybridEss.class));
+		assertTrue(directInterfaces.contains(ManagedSymmetricEss.class));
+		assertTrue(directInterfaces.contains(SymmetricEss.class));
+		assertTrue(directInterfaces.contains(io.openems.edge.bridge.modbus.api.ModbusComponent.class));
+	}
+
+	@Test
+	public void testActivePowerMappedFromAcInverterModel() throws Exception {
+		// On a hybrid inverter SymmetricEss.ACTIVE_POWER must reflect the inverter's
+		// total AC active power (model 113 W), not the battery DC power.
+		var sut = new ApplyPowerTestFroniusEssImpl();
+		var acWattChannel = newIntegerWriteChannel(sut);
+		sut.addFakeSunSpecChannel(DefaultSunSpecModel.S113.W, acWattChannel);
+
+		sut.callMapFirstPointToChannel(SymmetricEss.ChannelId.ACTIVE_POWER, DIRECT_1_TO_1, DefaultSunSpecModel.S113.W);
+
+		acWattChannel.setNextValue(3300);
+		assertEquals(3300, sut.getActivePowerChannel().getNextValue().get());
+	}
+
+	@Test
+	public void testDcDischargePowerIsBatteryOnly() throws Exception {
+		// HybridEss.DC_DISCHARGE_POWER = discharge (S160 module 4) - charge (module 3),
+		// i.e. the battery-only DC power, independent of PV and AC.
+		var sut = new ApplyPowerTestFroniusEssImpl();
+		invokeNoArgs(sut, "installUpdateDcDischargePower");
+
+		sut.channel(FroniusEss.ChannelId.DISCHARGE_POWER).setNextValue(1800);
+		sut.channel(FroniusEss.ChannelId.CHARGE_POWER).setNextValue(0);
+		assertEquals(1800, sut.getDcDischargePowerChannel().getNextValue().get());
+
+		sut.channel(FroniusEss.ChannelId.DISCHARGE_POWER).setNextValue(0);
+		sut.channel(FroniusEss.ChannelId.CHARGE_POWER).setNextValue(1200);
+		assertEquals(-1200, sut.getDcDischargePowerChannel().getNextValue().get());
+	}
+
+	@Test
+	public void testDcEnergyRoutesIntoChargeAndDischargeChannels() throws Exception {
+		var sut = new ApplyPowerTestFroniusEssImpl();
+		var chargeEnergy = (CalculateEnergyFromPower) getField(sut, FroniusEssImpl.class, "calculateDcChargeEnergy");
+		var dischargeEnergy = (CalculateEnergyFromPower) getField(sut, FroniusEssImpl.class,
+				"calculateDcDischargeEnergy");
+		chargeEnergy.setBaseEnergyManually(0);
+		dischargeEnergy.setBaseEnergyManually(0);
+
+		sut._setDcDischargePower(900);
+		sut.getDcDischargePowerChannel().nextProcessImage();
+		invokeNoArgs(sut, "updateDcEnergy");
+
+		assertEquals(Integer.valueOf(0), getField(chargeEnergy, CalculateEnergyFromPower.class, "lastPower"));
+		assertEquals(Integer.valueOf(900), getField(dischargeEnergy, CalculateEnergyFromPower.class, "lastPower"));
+
+		sut._setDcDischargePower(-700);
+		sut.getDcDischargePowerChannel().nextProcessImage();
+		invokeNoArgs(sut, "updateDcEnergy");
+
+		assertEquals(Integer.valueOf(700), getField(chargeEnergy, CalculateEnergyFromPower.class, "lastPower"));
+		assertEquals(Integer.valueOf(0), getField(dischargeEnergy, CalculateEnergyFromPower.class, "lastPower"));
+	}
+
+	@Test
+	public void testSurplusPowerIsNull() throws Exception {
+		assertNull(new ApplyPowerTestFroniusEssImpl().getSurplusPower());
+	}
+
+	@Test
+	public void testBatteryPowerLimitReadsFloatWChaMaxChannel() throws Exception {
+		// S124.WChaMax is a scaled READ_WRITE point, i.e. a FloatWriteChannel on the
+		// Gen24 Float storage variant. getBatteryPowerLimit() must read it without a
+		// ClassCastException and convert the Float to the Integer the power model uses.
+		var sut = new ApplyPowerTestFroniusEssImpl();
+		var wChaMax = newFloatWriteChannel(sut);
+		sut.addFakeSunSpecChannel(DefaultSunSpecModel.S124.W_CHA_MAX, wChaMax);
+		wChaMax.setNextValue(6980f);
+
+		Method method = FroniusEssImpl.class.getDeclaredMethod("getBatteryPowerLimit");
+		method.setAccessible(true);
+		assertEquals(Integer.valueOf(6980), method.invoke(sut));
 	}
 }

@@ -6,10 +6,11 @@ Solar PV inverter and smart meter integration by Fronius.
 
 This bundle provides integration with Fronius photovoltaic (PV) inverter systems and Fronius Smart Meter devices. Fronius is an Austrian manufacturer of solar inverters and energy management solutions. The integration enables monitoring of solar production via the PV inverter and energy measurement via the Smart Meter using Modbus communication.
 
-The bundle supports three main components:
+The bundle supports four main components:
 * **PV Inverter** - Monitors and can limit solar generation from Fronius Symo and compatible inverters
 * **Smart Meter** - Reads three-phase grid power measurement from Fronius Smart Meter
-* **ESS** - Experimental battery telemetry and basic setpoint control for Fronius GEN24 hybrid inverters
+* **ESS** - Experimental battery telemetry and basic setpoint control for Fronius GEN24 hybrid inverters (a `HybridEss`)
+* **Charger** - Exposes the PV/MPPT (DC) production of a GEN24 hybrid inverter as an `EssDcCharger`
 
 == Supported Devices
 
@@ -89,6 +90,7 @@ Integration for Fronius Smart Meter devices. Measures three-phase AC power and e
 *Factory-PID*: `Ess.Fronius.GEN24`
 
 .Implemented Natures/Interfaces
+* `HybridEss` - Hybrid ESS interface (DC-coupled battery sharing the inverter with PV)
 * `ManagedSymmetricEss` - Managed symmetric ESS interface
 * `SymmetricEss` - ESS telemetry interface
 * `ModbusComponent` - Modbus protocol integration
@@ -96,6 +98,13 @@ Integration for Fronius Smart Meter devices. Measures three-phase AC power and e
 
 *Description*:
 Experimental ESS integration for Fronius GEN24 hybrid inverters with an attached battery. The component reads battery telemetry via SunSpec and can send basic charge/discharge setpoints.
+
+OpenEMS models the GEN24 battery side as one logical battery, because that is what the inverter exposes through SunSpec. If the approved battery system scales via extra modules or parallel towers, that aggregation still happens behind the inverter; OpenEMS does not see or model the individual towers separately.
+
+Because the GEN24 is a DC-coupled hybrid inverter, its AC active power already includes the battery contribution. To avoid double-counting in the OpenEMS energy monitor, the component is a `HybridEss`:
+`SymmetricEss.ActivePower` is mapped from the inverter's total AC active power (SunSpec model `113`/`111`), `HybridEss.DcDischargePower` carries the battery-only DC power (`S160` module 4 − module 3), and the PV/MPPT production (`S160` modules 1 & 2) is published through a separate xref:_charger_fronius_gen24[Charger Fronius GEN24] (`EssDcCharger`). OpenEMS' `_sum` then computes Production from the charger (DC) and Consumption from the AC `ActivePower` + Grid, without counting the battery twice.
+
+IMPORTANT: For a GEN24 hybrid inverter, do **not** additionally configure a `PV-Inverter.Fronius` component as a PRODUCTION source on the same device — that AC reading includes the battery and would double-count. Use ESS + Charger (+ the grid `Meter.Fronius`) instead.
 
 .*Configuration*:
 * `id` (String): Unique component identifier; default: `"ess0"`
@@ -109,6 +118,26 @@ Experimental ESS integration for Fronius GEN24 hybrid inverters with an attached
 * `powerRateRevertTimeoutSeconds` (Integer): Set `S124.InOutWRte_RvrtTms`; default: `0`
 * `zeroCrossingHoldThresholdWatts` (Integer): Threshold for the GEN24 zero-crossing hold; default: `10`
 * `zeroCrossingHoldMaxCycles` (Integer): Max cycles to hold at 0 W before giving up and raising `ZeroCrossingHoldTimedOut`. Use `0` to hold indefinitely; default: `20`
+
+[[_charger_fronius_gen24]]
+=== Charger Fronius GEN24
+
+*Name*: Charger Fronius GEN24
+
+*Factory-PID*: `Charger.Fronius.GEN24`
+
+.Implemented Natures/Interfaces
+* `EssDcCharger` - DC charger (PV/MPPT) telemetry interface
+* `OpenemsComponent` - OpenEMS component lifecycle
+
+*Description*:
+Represents the PV/MPPT (DC) side of a GEN24 hybrid inverter. It has no Modbus connection of its own: the referenced xref:_ess_fronius_gen24[ESS Fronius GEN24] reads the PV string power from SunSpec model `160` (modules 1 & 2) and pushes the summed PV production into this charger's `ActualPower`. Existing as a separate `EssDcCharger` lets OpenEMS' `_sum` book the PV as DC production. One charger per GEN24 ESS.
+
+.*Configuration*:
+* `id` (String): Unique component identifier; default: `"charger0"`
+* `alias` (String): Human-readable name; default: same as id
+* `enabled` (Boolean): Enable/disable this component; default: `true`
+* `ess_id` (String): ID of the Fronius GEN24 ESS this charger belongs to; default: `"ess0"`
 
 == Important Configuration Notes
 
