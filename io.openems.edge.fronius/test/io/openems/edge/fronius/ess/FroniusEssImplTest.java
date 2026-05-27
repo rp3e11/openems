@@ -89,12 +89,12 @@ public class FroniusEssImplTest {
 
 		private final Map<SunSpecPoint, Channel<?>> fakeSunSpecChannels = new HashMap<>();
 
-		BooleanWriteChannel chargeModeChannel;
-		BooleanWriteChannel dischargeModeChannel;
-		EnumWriteChannel chargeFromGridChannel;
-		IntegerWriteChannel revertTimeoutChannel;
-		FloatWriteChannel inRateChannel;
-		FloatWriteChannel outRateChannel;
+		private BooleanWriteChannel chargeModeChannel;
+		private BooleanWriteChannel dischargeModeChannel;
+		private EnumWriteChannel chargeFromGridChannel;
+		private IntegerWriteChannel revertTimeoutChannel;
+		private FloatWriteChannel inRateChannel;
+		private FloatWriteChannel outRateChannel;
 
 		private ApplyPowerTestFroniusEssImpl() throws Exception {
 			super();
@@ -286,7 +286,7 @@ public class FroniusEssImplTest {
 	@Test
 	public void testStaticConstraintHoldsAtZeroOnDirectionChange() throws Exception {
 		var sut = new FroniusEssImpl();
-		var componentTest = activate(sut, false);
+		final var componentTest = activate(sut, false);
 
 		sut._setDcDischargePower(400);
 		sut.getDcDischargePowerChannel().nextProcessImage();
@@ -474,7 +474,6 @@ public class FroniusEssImplTest {
 	public void testFroniusUsesOneAggregatedCharger() throws Exception {
 		var sut = new FroniusEssImpl();
 		var charger0 = new DummyEssDcCharger("charger0");
-		var charger1 = new DummyEssDcCharger("charger1");
 
 		sut.addCharger(charger0);
 		sut.<Channel<Integer>>channel(FroniusEss.ChannelId.PV1_POWER).setNextValue(1200);
@@ -482,6 +481,7 @@ public class FroniusEssImplTest {
 		invokeNoArgs(sut, "updatePvProduction");
 
 		assertEquals(2000, charger0.getActualPowerChannel().getNextValue().get());
+		var charger1 = new DummyEssDcCharger("charger1");
 		assertThrows(IllegalStateException.class, () -> sut.addCharger(charger1));
 
 		sut.removeCharger(charger0);
