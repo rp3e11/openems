@@ -39,6 +39,11 @@ public class MyConfig extends AbstractComponentConfig implements Config {
 		}
 	}
 
+	/**
+	 * Creates a builder for a {@link MyConfig} instance.
+	 *
+	 * @return a new builder
+	 */
 	public static Builder create() {
 		return new Builder();
 	}
